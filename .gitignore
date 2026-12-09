@@ -1,0 +1,8 @@
+node_modules/
+data/raw/
+data/*.json
+!data/README.md
+dist/
+apps/*/dist/
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/gen/

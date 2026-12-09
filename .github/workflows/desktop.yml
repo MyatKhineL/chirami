@@ -1,0 +1,85 @@
+# Builds the Chirami Windows app on GitHub's Windows server, so nothing
+# (Rust, Visual Studio Build Tools) has to be installed locally.
+#
+# Download the result from the run's page → "Artifacts" → chirami-windows.
+name: Build Windows app
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+
+      - name: Install packages
+        run: npm ci
+
+      - name: Test core
+        run: npm test
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      # The dictionary is not in git (too big); fetch the same JMdict data as
+      # `npm run data:build:simplified` does locally.
+      - name: Cache dictionary
+        id: dict
+        uses: actions/cache@v4
+        with:
+          path: data/jmdict-en.json
+          key: jmdict-v1-${{ hashFiles('scripts/build-jmdict-simplified.ts') }}
+
+      - name: Download dictionary
+        if: steps.dict.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          mkdir -p data/raw
+          url=$(curl -s https://api.github.com/repos/scriptin/jmdict-simplified/releases/latest \
+            | grep -o '"browser_download_url": *"[^"]*jmdict-eng-[0-9][^"]*\.json\.zip"' \
+            | head -1 | cut -d'"' -f4)
+          echo "Downloading $url"
+          curl -sL -o data/raw/jmdict.zip "$url"
+          unzip -o -q data/raw/jmdict.zip -d data/raw
+          npm run data:build:simplified -- "$(ls data/raw/jmdict-eng-*.json | head -1)"
+
+      - name: Build extension
+        run: npm run ext:build
+
+      - name: Build desktop app
+        run: npm run desktop:build
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: chirami-windows
+          path: |
+            apps/desktop/src-tauri/target/release/bundle/nsis/*.exe
+            apps/desktop/src-tauri/target/release/bundle/msi/*.msi
+          if-no-files-found: error
+
+      - name: Upload extension
+        uses: actions/upload-artifact@v4
+        with:
+          name: chirami-extension
+          path: apps/extension/dist
